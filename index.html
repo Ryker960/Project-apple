@@ -15,6 +15,15 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#111;font-f
 </head>
 <body>
 <div id="loading">Loading Project Apple…</div>
+<script>
+  window.__gameModuleStarted = false;
+  window.__bootWatchdog = setTimeout(() => {
+    if (!window.__gameModuleStarted) {
+      const screen = document.getElementById('loading');
+      if (screen) screen.textContent = 'Game script did not start. Refresh the page; if it repeats, the browser may be blocking the game modules.';
+    }
+  }, 12000);
+</script>
 <div id="hud">Loading map…</div>
 <div id="stick"><div id="nub"></div></div><button id="jump">JUMP</button>
 <script type="importmap">
@@ -26,6 +35,9 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#111;font-f
 }
 </script>
 <script type="module">
+window.__gameModuleStarted = true;
+clearTimeout(window.__bootWatchdog);
+document.getElementById('loading').textContent = 'Game started. Loading 3D map…';
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {VRButton} from 'three/addons/webxr/VRButton.js';
@@ -163,8 +175,15 @@ loader.load(MAP_URL,gltf=>{
   locomotionPrimed=false;
   mapReady=true; loading.style.display='none';
   hud.textContent='Map loaded • VR: use both grip controllers to push off surfaces';
-},undefined,err=>{
-  loading.innerHTML='Could not load gorilla_tag_map.glb.<br>Check that the map file is in the repository root.';
+},xhr=>{
+  if(xhr.lengthComputable){
+    const pct=Math.round(xhr.loaded/xhr.total*100);
+    loading.textContent='Loading 3D map… '+pct+'%';
+  } else {
+    loading.textContent='Downloading 3D map… '+Math.round(xhr.loaded/1048576)+' MB';
+  }
+},err=>{
+  loading.innerHTML='Could not load gorilla_tag_map.glb.<br>Check the map file and reload.';
   hud.textContent='Map failed to load';
   console.error(err);
 });
