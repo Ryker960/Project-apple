@@ -199,8 +199,7 @@ loader.load(MAP_URL,gltf=>{
   }
   locomotion=new GorillaLocomotion(rig,hands[0].grip,hands[1].grip,colliders);
   locomotionPrimed=false;
-  mapReady=true; hud.textContent='Map loaded • VR: use both grip controllers to push off surfaces';
-  hud.textContent='Map loaded • VR: use both grip controllers to push off surfaces';
+  mapReady=true; hud.textContent='Map loaded • Enter VR and use the Quest controllers to push off surfaces';
 },xhr=>{
   if(xhr.lengthComputable){
     const pct=Math.round(xhr.loaded/xhr.total*100);
@@ -213,17 +212,18 @@ loader.load(MAP_URL,gltf=>{
   console.error(err);
 });
 
-// Gorilla-style hand spheres are attached to controller grip poses (not laser pointers).
+// Visible controller-hand markers use the actual WebXR controller spaces.
+ // No laser pointers or hand tracking.
 const hands=[];
 for(let i=0;i<2;i++){
-  const grip=renderer.xr.getControllerGrip(i);
-  scene.add(grip);
-  const mesh=new THREE.Mesh(new THREE.SphereGeometry(.115,12,10),new THREE.MeshStandardMaterial({color:i===0?0xffbd59:0x59c7ff,roughness:.85}));
-  grip.add(mesh);
-  const hand={grip,mesh,prev:new THREE.Vector3(),pos:new THREE.Vector3(),ready:false};
+  const controller=renderer.xr.getController(i);
+  scene.add(controller);
+  const mesh=new THREE.Mesh(new THREE.SphereGeometry(.115,16,12),new THREE.MeshStandardMaterial({color:i===0?0xffbd59:0x59c7ff,roughness:.85,emissive:i===0?0x442000:0x002244}));
+  controller.add(mesh);
+  const hand={grip:controller,mesh,prev:new THREE.Vector3(),pos:new THREE.Vector3(),ready:false,_initialized:false};
   hands.push(hand);
-  grip.addEventListener('connected',()=>{hand.ready=true;});
-  grip.addEventListener('disconnected',()=>{hand.ready=false;});
+  controller.addEventListener('connected',e=>{hand.ready=true;hud.textContent=(i===0?'Left':'Right')+' Quest controller connected';});
+  controller.addEventListener('disconnected',()=>{hand.ready=false;hand._initialized=false;hud.textContent='Controller disconnected • reconnect both Quest controllers';});
 }
 
 let locomotion=null, locomotionPrimed=false;
@@ -310,14 +310,18 @@ renderer.setAnimationLoop(time=>{
   const dt=Math.min(.04,prevTime?(time-prevTime)/1000:0);prevTime=time;
   if(mapReady){
     if(renderer.xr.isPresenting){
-      if(locomotion){
+      if(locomotion && hands[0].ready && hands[1].ready){
         if(!locomotionPrimed){
           hands[0].grip.getWorldPosition(locomotion.prevLeftWorld);
           hands[1].grip.getWorldPosition(locomotion.prevRightWorld);
           locomotionPrimed=true;
+          hud.textContent='Both Quest controllers detected • push hands against surfaces to move';
         } else {
           locomotion.update(dt);
         }
+      } else if(renderer.xr.isPresenting && (!hands[0].ready || !hands[1].ready)) {
+        locomotionPrimed=false;
+        hud.textContent='Waiting for Quest controllers… check both controllers are awake';
       }
     } else {
       desktopMove(dt);
