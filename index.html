@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Project Apple - Gorilla Locomotion</title>
+<style>
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#111;font-family:Arial,sans-serif}
+#loading{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#111;color:white;z-index:5;text-align:center;padding:24px}
+#hud{position:fixed;top:12px;left:12px;color:white;background:#0009;padding:9px 12px;border-radius:9px;font-size:13px;z-index:3;pointer-events:none}
+#stick{position:fixed;left:22px;bottom:28px;width:124px;height:124px;border:2px solid #ffffff88;border-radius:50%;background:#0004;z-index:4;touch-action:none;display:none}
+#nub{position:absolute;width:48px;height:48px;left:36px;top:36px;border-radius:50%;background:#ffffff99}
+#jump{position:fixed;right:24px;bottom:42px;width:82px;height:82px;border-radius:50%;border:2px solid #fff9;background:#222b;color:white;font-weight:bold;z-index:4;display:none;touch-action:none}
+</style>
+</head>
+<body>
+<div id="loading">Loading Project Apple…</div>
+<div id="hud">Loading map…</div>
+<div id="stick"><div id="nub"></div></div><button id="jump">JUMP</button>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+import {GLTFLoader} from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js';
+import {VRButton} from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/webxr/VRButton.js';
+
+const MAP_URL='./gorilla_tag_map.glb';
+const hud=document.getElementById('hud'), loading=document.getElementById('loading');
+const scene=new THREE.Scene(); scene.background=new THREE.Color(0x87b9d8);
+scene.fog=new THREE.Fog(0x87b9d8,45,180);
+const camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.05,500);
+const rig=new THREE.Group(); scene.add(rig); rig.add(camera); camera.position.set(0,1.55,0);
+const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.25)); renderer.setSize(innerWidth,innerHeight);
+renderer.xr.enabled=true; renderer.outputColorSpace=THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+document.body.appendChild(VRButton.createButton(renderer));
+scene.add(new THREE.HemisphereLight(0xffffff,0x53634c,1.7));
+const sun=new THREE.DirectionalLight(0xffffff,1.1); sun.position.set(15,30,10); scene.add(sun);
+
+const world=new THREE.Group(); scene.add(world);
+const colliders=[]; const raycaster=new THREE.Raycaster();
+const down=new THREE.Vector3(0,-1,0);
+let mapReady=false, mapBox=null;
+const loader=new GLTFLoader();
+loader.load(MAP_URL,gltf=>{
+  const map=gltf.scene; world.add(map);
+  map.updateMatrixWorld(true);
+  mapBox=new THREE.Box3().setFromObject(map);
+  // Center the imported map horizontally and put its lowest point on the ground plane.
+  const center=mapBox.getCenter(new THREE.Vector3());
+  map.position.x-=center.x; map.position.z-=center.z; map.position.y-=mapBox.min.y;
+  map.updateMatrixWorld(true);
+  map.traverse(o=>{
+    if(o.isMesh){
+      o.frustumCulled=true;
+      if(o.material){o.material.side=THREE.DoubleSide;}
+      colliders.push(o);
+    }
+  });
+  const size=new THREE.Box3().setFromObject(map).getSize(new THREE.Vector3());
+  rig.position.set(0,Math.max(1.7,size.y*.025),0);
+  mapReady=true; loading.style.display='none';
+  hud.textContent='Map loaded • VR: use both grip controllers to push off surfaces';
+},undefined,err=>{
+  loading.innerHTML='Could not load gorilla_tag_map.glb.<br>Check that the map file is in the repository root.';
+  hud.textContent='Map failed to load';
+  console.error(err);
+});
+
+// Gorilla-style hand spheres are attached to controller grip poses (not laser pointers).
+const hands=[];
+for(let i=0;i<2;i++){
+  const grip=renderer.xr.getControllerGrip(i);
+  scene.add(grip);
+  const mesh=new THREE.Mesh(new THREE.SphereGeometry(.115,12,10),new THREE.MeshStandardMaterial({color:i===0?0xffbd59:0x59c7ff,roughness:.85}));
+  grip.add(mesh);
+  const hand={grip,mesh,prev:new THREE.Vector3(),pos:new THREE.Vector3(),ready:false};
+  hands.push(hand);
+  grip.addEventListener('connected',()=>{hand.ready=true;});
+  grip.addEventListener('disconnected',()=>{hand.ready=false;});
+}
+
+const velocity=new THREE.Vector3();
+const gravity= -9.8, drag=.985, maxSpeed=10.5, pushScale=1.0;
+const tmp=new THREE.Vector3(), delta=new THREE.Vector3(), hitNormal=new THREE.Vector3();
+let grounded=false, jumpQueued=false;
+function rayHit(origin,direction,length){
+  raycaster.set(origin,direction); raycaster.far=length;
+  const hits=raycaster.intersectObjects(colliders,false);
+  return hits.length?hits[0]:null;
+}
+function handPhysics(h,dt){
+  h.grip.getWorldPosition(h.pos);
+  if(!h.ready){h.prev.copy(h.pos);return;}
+  if(!h._initialized){h.prev.copy(h.pos);h._initialized=true;return;}
+  delta.subVectors(h.pos,h.prev);
+  const distance=delta.length();
+  // Only a hand moving into map geometry can push the player.
+  if(distance>.002 && distance<.45 && colliders.length){
+    const direction=delta.clone().normalize();
+    const hit=rayHit(h.prev,direction,distance+.13);
+    if(hit){
+      const into=Math.max(0,delta.dot(hit.face.normal.clone().transformDirection(hit.object.matrixWorld)));
+      // Move the body opposite the hand's blocked movement, as in arm-push locomotion.
+      const strength=Math.min(distance,.22)*pushScale;
+      rig.position.addScaledVector(direction,-strength);
+      velocity.addScaledVector(direction,-strength/Math.max(dt,.008)*.22);
+    }
+  }
+  h.prev.copy(h.pos);
+}
+function groundPhysics(dt){
+  const origin=rig.position.clone().add(new THREE.Vector3(0,.25,0));
+  const hit=rayHit(origin,down,2.1);
+  if(hit && velocity.y<=0){
+    const floorY=hit.point.y;
+    const feetY=rig.position.y;
+    if(feetY<=floorY+.13){
+      rig.position.y=floorY;
+      velocity.y=0; grounded=true;
+    } else grounded=false;
+  } else grounded=false;
+}
+function movePlayer(dt){
+  velocity.y+=gravity*dt;
+  velocity.multiplyScalar(Math.pow(drag,dt*60));
+  const speed=velocity.length(); if(speed>maxSpeed) velocity.multiplyScalar(maxSpeed/speed);
+  rig.position.addScaledVector(velocity,dt);
+  groundPhysics(dt);
+  if(jumpQueued && grounded){velocity.y=5.4; grounded=false;}
+  jumpQueued=false;
+}
+
+// Desktop and mobile fallback controls.
+const keys={}; addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='Space')jumpQueued=true;});
+addEventListener('keyup',e=>keys[e.code]=false);
+let yaw=0,pitch=0,mouseDown=false,lastX=0,lastY=0;
+renderer.domElement.addEventListener('pointerdown',e=>{if(!renderer.xr.isPresenting){mouseDown=true;lastX=e.clientX;lastY=e.clientY;renderer.domElement.requestPointerLock?.();}});
+addEventListener('pointerup',()=>mouseDown=false);
+addEventListener('mousemove',e=>{if(document.pointerLockElement===renderer.domElement || mouseDown){yaw-=e.movementX*.0025; pitch-=e.movementY*.0025; pitch=Math.max(-1.2,Math.min(1.2,pitch));camera.rotation.set(pitch,yaw,0);}});
+const stick=document.getElementById('stick'),nub=document.getElementById('nub'),jump=document.getElementById('jump');
+let joyX=0,joyY=0,joyId=null;
+if(('ontouchstart'in window) && !navigator.xr){stick.style.display='block';jump.style.display='block';}
+stick.addEventListener('pointerdown',e=>{joyId=e.pointerId;stick.setPointerCapture(joyId);joyMove(e);});
+stick.addEventListener('pointermove',e=>{if(e.pointerId===joyId)joyMove(e);});
+function joyMove(e){const r=stick.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2;let x=e.clientX-cx,y=e.clientY-cy;const m=Math.hypot(x,y),lim=42;if(m>lim){x=x/m*lim;y=y/m*lim;}joyX=x/lim;joyY=y/lim;nub.style.transform='translate('+x+'px,'+y+'px)';}
+function joyEnd(){joyId=null;joyX=joyY=0;nub.style.transform='translate(0,0)';}
+stick.addEventListener('pointerup',joyEnd);stick.addEventListener('pointercancel',joyEnd);
+jump.addEventListener('pointerdown',()=>jumpQueued=true);
+
+function desktopMove(dt){
+  if(renderer.xr.isPresenting)return;
+  const forward=new THREE.Vector3(-Math.sin(yaw),0,-Math.cos(yaw));
+  const right=new THREE.Vector3(Math.cos(yaw),0,-Math.sin(yaw));
+  let x=(keys.KeyD?1:0)-(keys.KeyA?1:0)+joyX;
+  let z=(keys.KeyS?1:0)-(keys.KeyW?1:0)+joyY;
+  const wish=right.multiplyScalar(x).add(forward.multiplyScalar(-z));
+  if(wish.lengthSq()>1)wish.normalize();
+  rig.position.addScaledVector(wish,4.2*dt);
+}
+let prevTime=0;
+renderer.setAnimationLoop(time=>{
+  const dt=Math.min(.04,prevTime?(time-prevTime)/1000:0);prevTime=time;
+  if(mapReady){
+    if(renderer.xr.isPresenting){
+      hands.forEach(h=>handPhysics(h,dt));
+      movePlayer(dt);
+    } else {
+      desktopMove(dt);
+      // Desktop gravity and floor support.
+      movePlayer(dt);
+    }
+  }
+  renderer.render(scene,camera);
+});
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+</script>
+</body>
+</html>
