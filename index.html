@@ -163,9 +163,12 @@ loader.load(MAP_URL,gltf=>{
   // This avoids spawning below the GLB when its origin is not at floor level.
   let spawnFound=false;
   let bestSpawn=null;
+  let bestSpawnDistance=Infinity;
   const spawnRay=new THREE.Raycaster();
   const sampleRangeX=Math.max(1,size.x*0.18);
   const sampleRangeZ=Math.max(1,size.z*0.18);
+  // Prefer a walkable surface nearest the map center. For each sample,
+  // use the first upward-facing surface hit by the ray (the topmost floor).
   for(let ix=-3;ix<=3;ix++){
     for(let iz=-3;iz<=3;iz++){
       const sx=ix/3*sampleRangeX;
@@ -176,14 +179,19 @@ loader.load(MAP_URL,gltf=>{
       for(const hit of hits){
         if(!hit.face) continue;
         const normal=hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
-        if(normal.y>0.65 && (!bestSpawn || hit.point.y<bestSpawn.y)){
-          bestSpawn={x:sx,y:hit.point.y,z:sz};
+        if(normal.y>0.65){
+          const distance=sx*sx+sz*sz;
+          if(distance<bestSpawnDistance){
+            bestSpawnDistance=distance;
+            bestSpawn={x:sx,y:hit.point.y,z:sz};
+          }
+          break;
         }
       }
     }
   }
   if(bestSpawn){
-    rig.position.set(bestSpawn.x,bestSpawn.y+0.08,bestSpawn.z);
+    rig.position.set(bestSpawn.x,bestSpawn.y+0.12,bestSpawn.z);
     spawnFound=true;
   }
   if(!spawnFound){
