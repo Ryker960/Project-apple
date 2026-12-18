@@ -22,6 +22,97 @@ import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.m
 import {GLTFLoader} from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js';
 import {VRButton} from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/webxr/VRButton.js';
 
+
+export class GorillaLocomotion {
+  constructor(playerRig, leftHand, rightHand, collidableMeshes = []) {
+    this.playerRig = playerRig;
+    this.leftHand = leftHand;
+    this.rightHand = rightHand;
+    this.collidableMeshes = collidableMeshes;
+    this.handRadius = 0.08;
+    this.gravity = -9.81;
+    this.jumpMultiplier = 1.15;
+    this.maxJumpSpeed = 8.5;
+    this.velocityLimit = 0.35;
+    this.groundFriction = 0.85;
+    this.airDrag = 0.995;
+    this.playerVelocity = new THREE.Vector3();
+    this.prevLeftWorld = new THREE.Vector3();
+    this.prevRightWorld = new THREE.Vector3();
+    this.raycaster = new THREE.Raycaster();
+    this._leftWorld = new THREE.Vector3();
+    this._rightWorld = new THREE.Vector3();
+    this._leftVel = new THREE.Vector3();
+    this._rightVel = new THREE.Vector3();
+    this._launchVel = new THREE.Vector3();
+    this._floorOrigin = new THREE.Vector3();
+    this._downDir = new THREE.Vector3(0, -1, 0);
+    this.rayDirs = [
+      new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 1, 0),
+      new THREE.Vector3(1, 0, 0), new THREE.Vector3(-1, 0, 0),
+      new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, -1),
+      new THREE.Vector3(0.7, -0.7, 0).normalize(),
+      new THREE.Vector3(-0.7, -0.7, 0).normalize(),
+      new THREE.Vector3(0, -0.7, 0.7).normalize(),
+      new THREE.Vector3(0, -0.7, -0.7).normalize()
+    ];
+  }
+  _checkHandCollision(handWorldPos) {
+    let hit = false;
+    const pushNormal = new THREE.Vector3();
+    for (const dir of this.rayDirs) {
+      this.raycaster.set(handWorldPos, dir);
+      this.raycaster.far = this.handRadius + 0.01;
+      const intersects = this.raycaster.intersectObjects(this.collidableMeshes, false);
+      if (intersects.length > 0) {
+        hit = true;
+        const penetration = (this.handRadius + 0.01) - intersects[0].distance;
+        pushNormal.addScaledVector(dir, -penetration);
+      }
+    }
+    return { hit, pushNormal };
+  }
+  update(dt) {
+    if (dt <= 0) return;
+    this.leftHand.getWorldPosition(this._leftWorld);
+    this.rightHand.getWorldPosition(this._rightWorld);
+    this._leftVel.subVectors(this._leftWorld, this.prevLeftWorld).divideScalar(dt);
+    this._rightVel.subVectors(this._rightWorld, this.prevRightWorld).divideScalar(dt);
+    const leftCol = this._checkHandCollision(this._leftWorld);
+    const rightCol = this._checkHandCollision(this._rightWorld);
+    if (leftCol.hit) this.playerRig.position.add(leftCol.pushNormal);
+    if (rightCol.hit) this.playerRig.position.add(rightCol.pushNormal);
+    if (leftCol.hit || rightCol.hit) {
+      this._launchVel.set(0, 0, 0);
+      let activeHands = 0;
+      if (leftCol.hit) { this._launchVel.sub(this._leftVel); activeHands++; }
+      if (rightCol.hit) { this._launchVel.sub(this._rightVel); activeHands++; }
+      this._launchVel.divideScalar(activeHands).multiplyScalar(this.jumpMultiplier);
+      if (this._launchVel.length() > this.velocityLimit) {
+        this._launchVel.clampLength(0, this.maxJumpSpeed);
+        this.playerVelocity.copy(this._launchVel);
+      }
+    } else {
+      this.playerVelocity.y += this.gravity * dt;
+      this.playerVelocity.multiplyScalar(this.airDrag);
+    }
+    this.playerRig.position.addScaledVector(this.playerVelocity, dt);
+    this._floorOrigin.set(this.playerRig.position.x, this.playerRig.position.y + 0.5, this.playerRig.position.z);
+    this.raycaster.set(this._floorOrigin, this._downDir);
+    this.raycaster.far = 0.55;
+    const floorHits = this.raycaster.intersectObjects(this.collidableMeshes, false);
+    if (floorHits.length > 0 && this.playerVelocity.y <= 0) {
+      this.playerRig.position.y = floorHits[0].point.y;
+      this.playerVelocity.y = 0;
+      this.playerVelocity.x *= this.groundFriction;
+      this.playerVelocity.z *= this.groundFriction;
+    }
+    this.leftHand.getWorldPosition(this.prevLeftWorld);
+    this.rightHand.getWorldPosition(this.prevRightWorld);
+  }
+}
+
+
 const MAP_URL='./gorilla_tag_map.glb';
 const hud=document.getElementById('hud'), loading=document.getElementById('loading');
 const scene=new THREE.Scene(); scene.background=new THREE.Color(0x87b9d8);
@@ -58,6 +149,8 @@ loader.load(MAP_URL,gltf=>{
   });
   const size=new THREE.Box3().setFromObject(map).getSize(new THREE.Vector3());
   rig.position.set(0,Math.max(1.7,size.y*.025),0);
+  locomotion=new GorillaLocomotion(rig,hands[0].grip,hands[1].grip,colliders);
+  locomotionPrimed=false;
   mapReady=true; loading.style.display='none';
   hud.textContent='Map loaded • VR: use both grip controllers to push off surfaces';
 },undefined,err=>{
@@ -79,6 +172,7 @@ for(let i=0;i<2;i++){
   grip.addEventListener('disconnected',()=>{hand.ready=false;});
 }
 
+let locomotion=null, locomotionPrimed=false;
 const velocity=new THREE.Vector3();
 const gravity= -9.8, drag=.985, maxSpeed=10.5, pushScale=1.0;
 const tmp=new THREE.Vector3(), delta=new THREE.Vector3(), hitNormal=new THREE.Vector3();
@@ -162,8 +256,15 @@ renderer.setAnimationLoop(time=>{
   const dt=Math.min(.04,prevTime?(time-prevTime)/1000:0);prevTime=time;
   if(mapReady){
     if(renderer.xr.isPresenting){
-      hands.forEach(h=>handPhysics(h,dt));
-      movePlayer(dt);
+      if(locomotion){
+        if(!locomotionPrimed){
+          hands[0].grip.getWorldPosition(locomotion.prevLeftWorld);
+          hands[1].grip.getWorldPosition(locomotion.prevRightWorld);
+          locomotionPrimed=true;
+        } else {
+          locomotion.update(dt);
+        }
+      }
     } else {
       desktopMove(dt);
       // Desktop gravity and floor support.
