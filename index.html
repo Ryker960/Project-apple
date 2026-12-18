@@ -156,8 +156,39 @@ loader.load(MAP_URL,gltf=>{
       colliders.push(o);
     }
   });
-  const size=new THREE.Box3().setFromObject(map).getSize(new THREE.Vector3());
-  rig.position.set(0,Math.max(1.7,size.y*.025),0);
+  const finalBox=new THREE.Box3().setFromObject(map);
+  const size=finalBox.getSize(new THREE.Vector3());
+
+  // Find an actual upward-facing floor surface near the map center.
+  // This avoids spawning below the GLB when its origin is not at floor level.
+  let spawnFound=false;
+  let bestSpawn=null;
+  const spawnRay=new THREE.Raycaster();
+  const sampleRangeX=Math.max(1,size.x*0.18);
+  const sampleRangeZ=Math.max(1,size.z*0.18);
+  for(let ix=-3;ix<=3;ix++){
+    for(let iz=-3;iz<=3;iz++){
+      const sx=ix/3*sampleRangeX;
+      const sz=iz/3*sampleRangeZ;
+      spawnRay.set(new THREE.Vector3(sx,finalBox.max.y+Math.max(20,size.y),sz),new THREE.Vector3(0,-1,0));
+      spawnRay.far=Math.max(100,size.y*3+20);
+      const hits=spawnRay.intersectObjects(colliders,false);
+      for(const hit of hits){
+        if(!hit.face) continue;
+        const normal=hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+        if(normal.y>0.65 && (!bestSpawn || hit.point.y<bestSpawn.y)){
+          bestSpawn={x:sx,y:hit.point.y,z:sz};
+        }
+      }
+    }
+  }
+  if(bestSpawn){
+    rig.position.set(bestSpawn.x,bestSpawn.y+0.08,bestSpawn.z);
+    spawnFound=true;
+  }
+  if(!spawnFound){
+    rig.position.set(0,Math.max(2,size.y+2),0);
+  }
   locomotion=new GorillaLocomotion(rig,hands[0].grip,hands[1].grip,colliders);
   locomotionPrimed=false;
   mapReady=true; hud.textContent='Map loaded • VR: use both grip controllers to push off surfaces';
