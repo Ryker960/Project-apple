@@ -14,16 +14,6 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#111;font-f
 </style>
 </head>
 <body>
-<div id="loading">Loading Project Apple…</div>
-<script>
-  window.__gameModuleStarted = false;
-  window.__bootWatchdog = setTimeout(() => {
-    if (!window.__gameModuleStarted) {
-      const screen = document.getElementById('loading');
-      if (screen) screen.textContent = 'Game script did not start. Refresh the page; if it repeats, the browser may be blocking the game modules.';
-    }
-  }, 12000);
-</script>
 <div id="hud">Loading map…</div>
 <div id="stick"><div id="nub"></div></div><button id="jump">JUMP</button>
 <script type="importmap">
@@ -35,9 +25,6 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#111;font-f
 }
 </script>
 <script type="module">
-window.__gameModuleStarted = true;
-clearTimeout(window.__bootWatchdog);
-document.getElementById('loading').textContent = 'Game started. Loading 3D map…';
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {VRButton} from 'three/addons/webxr/VRButton.js';
@@ -134,9 +121,9 @@ export class GorillaLocomotion {
 
 
 const MAP_URL='./gorilla_tag_map.glb';
-const hud=document.getElementById('hud'), loading=document.getElementById('loading');
-window.addEventListener('error',e=>{loading.style.display='flex';loading.textContent='Game script error: '+(e.message||'unknown error');});
-window.addEventListener('unhandledrejection',e=>{loading.style.display='flex';loading.textContent='Game loading error: '+(e.reason?.message||String(e.reason||'unknown error'));});
+const hud=document.getElementById('hud');
+window.addEventListener('error',e=>{hud.textContent='Game script error: '+(e.message||'unknown error');});
+window.addEventListener('unhandledrejection',e=>{hud.textContent='Game error: '+(e.reason?.message||String(e.reason||'unknown error'));});
 const scene=new THREE.Scene(); scene.background=new THREE.Color(0x87b9d8);
 scene.fog=new THREE.Fog(0x87b9d8,45,180);
 const camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.05,500);
@@ -173,18 +160,17 @@ loader.load(MAP_URL,gltf=>{
   rig.position.set(0,Math.max(1.7,size.y*.025),0);
   locomotion=new GorillaLocomotion(rig,hands[0].grip,hands[1].grip,colliders);
   locomotionPrimed=false;
-  mapReady=true; loading.style.display='none';
+  mapReady=true; hud.textContent='Map loaded • VR: use both grip controllers to push off surfaces';
   hud.textContent='Map loaded • VR: use both grip controllers to push off surfaces';
 },xhr=>{
   if(xhr.lengthComputable){
     const pct=Math.round(xhr.loaded/xhr.total*100);
-    loading.textContent='Loading 3D map… '+pct+'%';
+    hud.textContent='Loading map… '+pct+'%';
   } else {
-    loading.textContent='Downloading 3D map… '+Math.round(xhr.loaded/1048576)+' MB';
+    hud.textContent='Downloading map… '+Math.round(xhr.loaded/1048576)+' MB';
   }
 },err=>{
-  loading.innerHTML='Could not load gorilla_tag_map.glb.<br>Check the map file and reload.';
-  hud.textContent='Map failed to load';
+  hud.textContent='Map failed to load. Check gorilla_tag_map.glb.';
   console.error(err);
 });
 
